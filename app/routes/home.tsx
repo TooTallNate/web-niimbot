@@ -1,17 +1,30 @@
-import * as React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import debounce from 'debounce';
-import Editor from '@monaco-editor/react';
-import satori from 'satori';
 import * as Babel from '@babel/standalone';
+import Editor from '@monaco-editor/react';
+import csstypeDecl from 'csstype/index.d.ts?raw';
+import debounce from 'debounce';
 import type * as Monaco from 'monaco-editor';
-import type { Route } from './+types/home';
-import { PrinterClient, type Bit } from '~/lib/printer';
-import { atkinson, bayer, floydsteinberg, threshold } from '~/lib/monochrome';
-import { Preview } from '~/components/preview';
-import { Button } from '~/components/ui/button';
-import { useTheme } from '~/components/theme-provider';
+import * as React from 'react';
+import {
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
+import satori from 'satori';
+import geistBold from '~/assets/Geist-Bold.ttf?arraybuffer';
+import geistNormal from '~/assets/Geist-Regular.ttf?arraybuffer';
+import reactGlobalDecl from '~/assets/global.d.ts?raw';
+import reactIndexDecl from '~/assets/index.d.ts?raw';
+import jsxRuntimeDecl from '~/assets/jsx-runtime.d.ts?raw';
 import { Header } from '~/components/header';
+import { Preview } from '~/components/preview';
+import { useTheme } from '~/components/theme-provider';
+import { Button } from '~/components/ui/button';
+import { Checkbox } from '~/components/ui/checkbox';
+import { Input } from '~/components/ui/input';
+import { Label } from '~/components/ui/label';
 import {
 	Select,
 	SelectContent,
@@ -19,22 +32,15 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from '~/components/ui/select';
-import { Label } from '~/components/ui/label';
-import { Input } from '~/components/ui/input';
-
-import csstypeDecl from 'csstype/index.d.ts?raw';
-import reactGlobalDecl from '~/assets/global.d.ts?raw';
-import reactIndexDecl from '~/assets/index.d.ts?raw';
-import jsxRuntimeDecl from '~/assets/jsx-runtime.d.ts?raw';
-import geistNormal from '~/assets/Geist-Regular.ttf?arraybuffer';
-import geistBold from '~/assets/Geist-Bold.ttf?arraybuffer';
+import { useMonacoVim } from '~/hooks/use-monaco-vim';
+import { atkinson, bayer, floydsteinberg, threshold } from '~/lib/monochrome';
+import { type Bit, PrinterClient } from '~/lib/printer';
 import {
 	blobToDataURL,
 	blobToImageDimensions,
 	pasteSvgAsBlob,
 } from '~/lib/util';
-import { useMonacoVim } from '~/hooks/use-monaco-vim';
-import { Checkbox } from '~/components/ui/checkbox';
+import type { Route } from './+types/home';
 
 const DEFAULT_DITHER_ALGORITHM = 'atkinson';
 
@@ -86,7 +92,12 @@ export default function App() {
 	const [highlightColumn, setHighlightColumn] = useState<number | undefined>(
 		undefined
 	);
+	const [copies, setCopies] = useState(1);
 	const vim = useMonacoVim(editorRef, statusBarRef);
+	const ditherAlgorithmId = useId();
+	const ditherThresholdId = useId();
+	const copiesId = useId();
+	const vimId = useId();
 
 	const print = async () => {
 		const canvas = canvasRef.current;
@@ -149,7 +160,7 @@ export default function App() {
 		const printer = await PrinterClient.connect('D11');
 		printer.startHeartbeat();
 
-		for await (const event of printer.printImage(lines)) {
+		for await (const event of printer.printImage(lines, 3, copies)) {
 			if (event.type === 'WRITE_LINE') {
 				setHighlightColumn(event.line);
 			} else if (event.type === 'END_PAGE') {
@@ -287,13 +298,13 @@ export default function App() {
 
 			<div className="flex gap-2">
 				<div>
-					<Label htmlFor="ditherAlgorithm">Dither Algorithm</Label>
+					<Label htmlFor={ditherAlgorithmId}>Dither Algorithm</Label>
 					<Select
 						defaultValue={DEFAULT_DITHER_ALGORITHM}
 						onValueChange={(v) => setDitherAlgorithm(v)}
 					>
 						<SelectTrigger
-							id="ditherAlgorithm"
+							id={ditherAlgorithmId}
 							className="w-[230px]"
 						>
 							<SelectValue
@@ -311,9 +322,9 @@ export default function App() {
 					</Select>
 				</div>
 				<div>
-					<Label htmlFor="ditherThreshold">Dither Threshold</Label>
+					<Label htmlFor={ditherThresholdId}>Dither Threshold</Label>
 					<Input
-						id="ditherThreshold"
+						id={ditherThresholdId}
 						type="number"
 						defaultValue={128}
 						min={0}
@@ -323,16 +334,29 @@ export default function App() {
 						}
 					/>
 				</div>
+				<div>
+					<Label htmlFor={copiesId}>Copies</Label>
+					<Input
+						id={copiesId}
+						type="number"
+						value={copies}
+						min={1}
+						max={99}
+						onChange={(e) =>
+							setCopies(Math.max(1, Number(e.target.value)))
+						}
+					/>
+				</div>
 			</div>
 
 			<div className="flex items-center space-x-2">
 				<Checkbox
-					id="vim"
+					id={vimId}
 					checked={vim.enabled}
 					onCheckedChange={(v) => vim.setEnabled(v === true)}
 				/>
 				<label
-					htmlFor="vim"
+					htmlFor={vimId}
 					className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
 				>
 					Vim mode
