@@ -1,0 +1,322 @@
+import { Code, LayoutTemplate, TriangleAlert } from 'lucide-react';
+import {
+	type CSSProperties,
+	lazy,
+	Suspense,
+	useCallback,
+	useEffect,
+	useMemo,
+	useState,
+} from 'react';
+import { toast } from 'sonner';
+import { AppSidebar } from '@/components/app-sidebar';
+import { DEFAULT_CODE } from '@/components/default-code';
+import { ErrorBoundary } from '@/components/error-boundary';
+import { uploadFontFiles } from '@/components/font-picker';
+import { DEFAULT_LABEL_SIZE, normalizeLabelSize } from '@/components/label-size';
+import { LabelPreview, type PreviewMode } from '@/components/label-preview';
+import { ModeToggle } from '@/components/mode-toggle';
+import {
+	DEFAULT_PRINT_SETTINGS,
+	normalizePrintSettings,
+	type PrintSettings,
+} from '@/components/print-settings';
+import { TemplateEditor, TemplateGallery } from '@/components/template-designer';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Card } from '@/components/ui/card';
+import { Separator } from '@/components/ui/separator';
+import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { buildDesignElement, type LabelSource, useLabelRender } from '@/hooks/use-label-render';
+import { useIsMobile } from '@/hooks/use-mobile';
+import {
+	boolean,
+	oneOf,
+	recordOfObjects,
+	string,
+	usePersistentState,
+} from '@/hooks/use-persistent-state';
+import { usePrinter } from '@/hooks/use-printer';
+import { DEFAULT_FONT, loadCatalog, loadCustomFonts, loadLocalFontsIfPermitted } from '@/lib/fonts';
+import { ditheredImageData, getDitherFn, imageToPrintLines } from '@/lib/print';
+import { elementToJSX } from '@/lib/render';
+import { getPreset } from '@/templates';
+import { normalizeSpec } from '@/templates/layout';
+import type { LabelSize, LayoutOptions } from '@/templates/types';
+
+const CodeEditor = lazy(() => import('@/components/code-editor'));
+
+type Mode = 'design' | 'code';
+
+const FONT_FILE_RE = /\.(ttf|otf|woff|ttc)$/i;
+
+export default function App() {
+	const [mode, setMode] = usePersistentState<Mode>('mode', 'design', oneOf('design', 'code'));
+	const [presetId, setPresetId] = usePersistentState('preset', 'return-address', string);
+	const [designs, setDesigns] = usePersistentState<Record<string, LayoutOptions>>(
+		'designs',
+		{},
+		recordOfObjects
+	);
+	const [code, setCode] = usePersistentState('code', DEFAULT_CODE, string);
+	const [codeFont, setCodeFont] = usePersistentState('code-font', DEFAULT_FONT, string);
+	const [labelSize, setLabelSize] = usePersistentState<LabelSize>(
+		'label-size',
+		DEFAULT_LABEL_SIZE,
+		normalizeLabelSize
+	);
+	const [printSettings, setPrintSettings] = usePersistentState<PrintSettings>(
+		'print-settings',
+		DEFAULT_PRINT_SETTINGS,
+		normalizePrintSettings
+	);
+	const [previewMode, setPreviewMode] = useState<PreviewMode>('print');
+	const printer = usePrinter();
+	const isMobile = useIsMobile();
+
+	useEffect(() => {
+		loadCustomFonts();
+		loadLocalFontsIfPermitted();
+		loadCatalog().catch(() => {});
+	}, []);
+
+	// Font files dropped anywhere on the page are added as custom fonts
+	useEffect(() => {
+		const isFileDrag = (e: DragEvent) => e.dataTransfer?.types.includes('Files');
+		const onDragOver = (e: DragEvent) => {
+			if (isFileDrag(e)) e.preventDefault();
+		};
+		const onDrop = (e: DragEvent) => {
+			const fonts = [...(e.dataTransfer?.files ?? [])].filter((f) => FONT_FILE_RE.test(f.name));
+			if (isFileDrag(e)) e.preventDefault();
+			if (fonts.length) uploadFontFiles(fonts);
+		};
+		window.addEventListener('dragover', onDragOver);
+		window.addEventListener('drop', onDrop);
+		return () => {
+			window.removeEventListener('dragover', onDragOver);
+			window.removeEventListener('drop', onDrop);
+		};
+	}, []);
+
+	const [separateCells, setSeparateCells] = usePersistentState('separate-cells', false, boolean);
+	const [activeCell, setActiveCell] = useState(0);
+
+	const preset = getPreset(presetId);
+	const cellCount = separateCells ? (labelSize.shape?.count ?? 1) : 1;
+	const editingCell = Math.min(activeCell, cellCount - 1);
+	// Each die-cut circle can have its own design, stored next to the first one
+	const designKey = useCallback(
+		(cell: number) => (cell === 0 ? preset.id : `${preset.id}@${cell + 1}`),
+		[preset.id]
+	);
+	const states = useMemo(() => {
+		// Saved designs may be from an older version, so merge them over the
+		// defaults and repair the shared layout fields
+		const repair = (state: LayoutOptions) => ({ ...state, ...normalizeSpec(state) });
+		const first = repair({ ...preset.create(), ...designs[preset.id] });
+		return Array.from({ length: cellCount }, (_, i) =>
+			i === 0 ? first : repair({ ...first, ...designs[designKey(i)] })
+		);
+	}, [preset, designs, cellCount, designKey]);
+	const design = states[editingCell];
+
+	useEffect(() => {
+		if (!designs[preset.id]) {
+			setDesigns((d) => ({ ...d, [preset.id]: preset.create() }));
+		}
+	}, [preset, designs, setDesigns]);
+
+	const source = useMemo<LabelSource>(
+		() =>
+			mode === 'code'
+				? { kind: 'code', code, defaultFont: codeFont }
+				: { kind: 'design', templateId: preset.templateId, states },
+		[mode, code, codeFont, preset.templateId, states]
+	);
+
+	const render = useLabelRender(source, labelSize);
+	const dither = useMemo(
+		() => getDitherFn(printSettings.dither, printSettings.threshold),
+		[printSettings.dither, printSettings.threshold]
+	);
+
+	const print = useCallback(async () => {
+		const canvas = render.canvas;
+		// Never print a preview that doesn't match the current design
+		if (
+			!canvas ||
+			render.error ||
+			canvas.width !== labelSize.width ||
+			canvas.height !== labelSize.height
+		) {
+			toast.error('The preview is out of date', {
+				description: render.error ?? 'Wait for the preview to update, then try again.',
+			});
+			return;
+		}
+		const image = ditheredImageData(canvas, dither);
+		if (!image) return;
+		try {
+			await printer.print(imageToPrintLines(image), {
+				namePrefix: printSettings.namePrefix,
+				density: printSettings.density,
+				copies: printSettings.copies,
+			});
+			toast.success(printSettings.copies > 1 ? `Printed ${printSettings.copies} labels` : 'Label printed');
+		} catch (err) {
+			// The user closed the Bluetooth device chooser
+			if (err instanceof DOMException && err.name === 'NotFoundError') return;
+			console.error(err);
+			toast.error('Printing failed', {
+				description: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}, [render.canvas, render.error, labelSize, dither, printer, printSettings]);
+
+	const editAsCode = useCallback(async () => {
+		try {
+			const { element, defaultFont } = await buildDesignElement(preset.templateId, states, labelSize);
+			const prev = { code, codeFont };
+			setCode(`${elementToJSX(element)}\n`);
+			setCodeFont(defaultFont);
+			setMode('code');
+			toast.success('Design converted to code', {
+				description: 'Your previous code was replaced.',
+				action: {
+					label: 'Undo',
+					onClick: () => {
+						setCode(prev.code);
+						setCodeFont(prev.codeFont);
+						setMode('design');
+					},
+				},
+			});
+		} catch (err) {
+			toast.error('Could not convert design', {
+				description: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}, [preset.templateId, states, labelSize, code, codeFont, setCode, setCodeFont, setMode]);
+
+	const highlightColumn = printer.status.state === 'printing' ? printer.status.line : undefined;
+
+	const preview = (
+		<ErrorBoundary title="The preview crashed">
+			<div className="grid gap-2">
+				<LabelPreview
+					source={render.canvas}
+					version={render.version}
+					dither={dither}
+					mode={previewMode}
+					onModeChange={setPreviewMode}
+					highlightColumn={highlightColumn}
+					rendering={render.rendering}
+					size={labelSize}
+				/>
+				{render.error ? (
+					<Alert variant="destructive" className="py-2">
+						<TriangleAlert />
+						<AlertTitle className="text-xs">Couldn't update the preview</AlertTitle>
+						<AlertDescription className="text-xs">
+							<p className="line-clamp-3 font-mono break-words">{render.error}</p>
+							{render.version > 0 ? (
+								<p>Showing the last version that worked. Printing is paused until it's fixed.</p>
+							) : null}
+						</AlertDescription>
+					</Alert>
+				) : null}
+			</div>
+		</ErrorBoundary>
+	);
+
+	return (
+		<SidebarProvider style={{ '--sidebar-width': '24rem' } as CSSProperties}>
+			<AppSidebar
+				preview={isMobile ? null : preview}
+				printSettings={printSettings}
+				onPrintSettingsChange={setPrintSettings}
+				labelSize={labelSize}
+				onLabelSizeChange={setLabelSize}
+				separateCells={separateCells}
+				onSeparateCellsChange={setSeparateCells}
+				printStatus={printer.status}
+				onPrint={print}
+				canPrint={render.version > 0 && !render.error}
+				deviceName={printer.deviceName}
+				onDisconnect={printer.disconnect}
+			/>
+			<SidebarInset className="min-w-0">
+				<Tabs value={mode} onValueChange={(v) => setMode(v as Mode)} className="gap-0">
+					<header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
+						<SidebarTrigger className="-ml-1" />
+						<Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
+						<TabsList>
+							<TabsTrigger value="design" className="px-3">
+								<LayoutTemplate />
+								Templates
+							</TabsTrigger>
+							<TabsTrigger value="code" className="px-3">
+								<Code />
+								Code
+							</TabsTrigger>
+						</TabsList>
+						<div className="ml-auto">
+							<ModeToggle />
+						</div>
+					</header>
+					{isMobile ? (
+						<div className="sticky top-14 z-10 border-b bg-background p-3">{preview}</div>
+					) : null}
+					<div className="@container mx-auto w-full max-w-5xl p-4 md:p-6">
+						<TabsContent value="design" className="grid gap-4">
+							<TemplateGallery value={preset.id} onSelect={setPresetId} />
+							<ErrorBoundary
+								title="This template's editor crashed"
+								resetKey={`${preset.id}:${editingCell}`}
+								onReset={() =>
+									setDesigns((d) => ({ ...d, [designKey(editingCell)]: preset.create() }))
+								}
+								resetLabel="Reset design"
+							>
+								<TemplateEditor
+									presetId={preset.id}
+									state={design}
+									cellCount={cellCount}
+									cell={editingCell}
+									onCellChange={setActiveCell}
+									onChange={(state) => setDesigns((d) => ({ ...d, [designKey(editingCell)]: state }))}
+									onReset={() =>
+										setDesigns((d) => ({ ...d, [designKey(editingCell)]: preset.create() }))
+									}
+									onEditAsCode={editAsCode}
+								/>
+							</ErrorBoundary>
+						</TabsContent>
+						<TabsContent value="code">
+							<ErrorBoundary title="The code editor crashed">
+								<Suspense
+									fallback={
+										<Card className="flex h-[560px] items-center justify-center text-sm text-muted-foreground">
+											Loading editor…
+										</Card>
+									}
+								>
+									<CodeEditor
+										code={code}
+										onChange={setCode}
+										defaultFont={codeFont}
+										onDefaultFontChange={setCodeFont}
+										error={render.error}
+										missingFonts={render.missingFonts}
+										labelHeight={labelSize.height}
+									/>
+								</Suspense>
+							</ErrorBoundary>
+						</TabsContent>
+					</div>
+				</Tabs>
+			</SidebarInset>
+		</SidebarProvider>
+	);
+}

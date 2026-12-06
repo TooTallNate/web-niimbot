@@ -1,9 +1,18 @@
-import { reactRouter } from "@react-router/dev/vite";
-import tailwindcss from "@tailwindcss/vite";
-import { defineConfig } from "vite";
-import tsconfigPaths from "vite-tsconfig-paths";
-import arraybuffer from "vite-plugin-arraybuffer"
+import path from 'node:path';
+import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
 
-export default defineConfig(() => ({
-  plugins: [tailwindcss(), reactRouter(), tsconfigPaths(), arraybuffer()],
-}));
+export default defineConfig({
+	plugins: [react(), tailwindcss()],
+	resolve: {
+		alias: {
+			'@': path.resolve(import.meta.dirname, './src'),
+		},
+	},
+	build: {
+		// satori (with its text shaping engine) alone is ~1.5 MB, and
+		// monaco-vim pulls in monaco-editor
+		chunkSizeWarningLimit: 2500,
+	},
+});
