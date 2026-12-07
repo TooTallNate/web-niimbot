@@ -27,6 +27,48 @@ export function Field({
 	);
 }
 
+/**
+ * Looks like a `<Label>`, for controls that a `<label>` can't point at (e.g.
+ * sliders and toggle groups): reference its `id` with `aria-labelledby`.
+ */
+export function GroupLabel({
+	id,
+	children,
+	className,
+}: {
+	id: string;
+	children: ReactNode;
+	className?: string;
+}) {
+	return (
+		<div
+			id={id}
+			className={cn('flex items-center gap-2 text-sm leading-none font-medium select-none', className)}
+		>
+			{children}
+		</div>
+	);
+}
+
+/** A labelled group of controls, like a toggle group */
+export function GroupField({
+	label,
+	className,
+	children,
+}: {
+	label: ReactNode;
+	className?: string;
+	children: (labelId: string) => ReactNode;
+}) {
+	const id = useId();
+	return (
+		<div className={cn('grid gap-2', className)}>
+			<GroupLabel id={id}>{label}</GroupLabel>
+			{children(id)}
+		</div>
+	);
+}
+
 export function Section({
 	title,
 	description,
@@ -57,6 +99,7 @@ export function SliderField({
 	max,
 	step = 1,
 	unit = '',
+	format,
 	className,
 }: {
 	label: ReactNode;
@@ -66,20 +109,28 @@ export function SliderField({
 	max: number;
 	step?: number;
 	unit?: string;
+	/** Formats the displayed value (instead of the value and `unit`) */
+	format?: (value: number) => ReactNode;
 	className?: string;
 }) {
 	const id = useId();
 	return (
 		<div className={cn('grid gap-3', className)}>
 			<div className="flex items-center justify-between">
-				<Label htmlFor={id}>{label}</Label>
+				<GroupLabel id={id}>{label}</GroupLabel>
 				<span className="text-xs tabular-nums text-muted-foreground">
-					{value}
-					{unit}
+					{format ? (
+						format(value)
+					) : (
+						<>
+							{value}
+							{unit}
+						</>
+					)}
 				</span>
 			</div>
 			<Slider
-				id={id}
+				aria-labelledby={id}
 				value={[value]}
 				min={min}
 				max={max}

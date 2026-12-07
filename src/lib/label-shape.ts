@@ -15,12 +15,24 @@ export interface LabelCell {
 export function labelCells(size: LabelSize): LabelCell[] | null {
 	const shape = size.shape;
 	if (shape?.kind !== 'circles' || shape.count < 1) return null;
-	const pitch = size.width / shape.count;
+	const pitch = shape.pitch ?? size.width / shape.count;
 	return Array.from({ length: shape.count }, (_, i) => ({
 		cx: pitch * (i + 0.5),
 		cy: size.height / 2,
 		r: shape.diameter / 2,
 	}));
+}
+
+/**
+ * Size of the physical label for previews, which may extend beyond the
+ * printable area (past the print head, and past the end of a shortened print).
+ */
+export function previewDimensions(size: LabelSize) {
+	const cells = labelCells(size);
+	if (!cells) return { width: size.width, height: size.height, offsetY: 0 };
+	const width = Math.ceil(Math.max(size.width, ...cells.map((c) => c.cx + c.r)));
+	const height = Math.ceil(Math.max(size.height, ...cells.map((c) => c.r * 2)));
+	return { width, height, offsetY: (height - size.height) / 2 };
 }
 
 function addCirclesToPath(ctx: CanvasRenderingContext2D, cells: LabelCell[], offsetY = 0) {
@@ -60,10 +72,9 @@ export function drawShapedPreview(
 	const cells = labelCells(size);
 	const ctx = target.getContext('2d');
 	if (!cells || !ctx) return;
-	const fullHeight = Math.max(size.height, ...cells.map((c) => c.r * 2));
-	const offsetY = (fullHeight - size.height) / 2;
-	target.width = size.width;
-	target.height = Math.ceil(fullHeight);
+	const { width, height, offsetY } = previewDimensions(size);
+	target.width = width;
+	target.height = height;
 
 	ctx.clearRect(0, 0, target.width, target.height);
 	ctx.save();
@@ -73,10 +84,12 @@ export function drawShapedPreview(
 	ctx.fillStyle = 'white';
 	ctx.fillRect(0, 0, target.width, target.height);
 	ctx.drawImage(image, 0, offsetY);
-	// Unprintable edges, outside of the print head's reach
+	// Unprintable areas: outside of the print head's reach, and past the end
+	// of the print
 	ctx.fillStyle = 'rgba(115, 115, 115, 0.3)';
 	ctx.fillRect(0, 0, target.width, offsetY);
 	ctx.fillRect(0, offsetY + size.height, target.width, offsetY);
+	ctx.fillRect(size.width, offsetY, target.width - size.width, size.height);
 	if (typeof highlightColumn === 'number') {
 		ctx.fillStyle = 'rgba(239, 68, 68, 0.25)';
 		ctx.fillRect(highlightColumn, 0, target.width - highlightColumn, target.height);

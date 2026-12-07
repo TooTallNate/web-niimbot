@@ -56,3 +56,21 @@ export function imageToPrintLines(image: ImageData): Bit[][] {
 	}
 	return lines;
 }
+
+/**
+ * Moves the print along the label by `offset` rows (positive is further from
+ * the start of the label), keeping the same length. A longer print would
+ * overrun into the next label.
+ */
+export function shiftPrintLines(lines: Bit[][], offset: number): Bit[][] {
+	const n = Math.round(offset);
+	if (n === 0 || lines.length === 0) return lines;
+	const blank = (): Bit[] => new Array(lines[0].length).fill(0);
+	if (n > 0) {
+		const pad = Array.from({ length: Math.min(n, lines.length) }, blank);
+		return [...pad, ...lines].slice(0, lines.length);
+	}
+	const pad = Array.from({ length: Math.min(-n, lines.length) }, blank);
+	return [...lines.slice(-n), ...pad];
+}
+

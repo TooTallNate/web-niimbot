@@ -1,7 +1,7 @@
 import { Loader2 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { drawShapedPreview, labelCells } from '@/lib/label-shape';
+import { drawShapedPreview, labelCells, previewDimensions } from '@/lib/label-shape';
 import { ditheredImageData } from '@/lib/print';
 import { cn } from '@/lib/utils';
 import type { LabelSize } from '@/templates/types';
@@ -31,9 +31,7 @@ export function LabelPreview({
 	const width = source?.width || 1;
 	const height = source?.height || 1;
 	const shaped = !!labelCells(size);
-	const displayHeight = shaped
-		? Math.max(height, size.shape?.diameter ?? 0)
-		: height;
+	const display = shaped ? previewDimensions(size) : { width, height };
 
 	useEffect(() => {
 		const target = ref.current;
@@ -99,8 +97,8 @@ export function LabelPreview({
 						mode === 'print' && '[image-rendering:pixelated]'
 					)}
 					style={{
-						maxWidth: width * 2,
-						aspectRatio: `${width} / ${displayHeight}`,
+						maxWidth: display.width * 2,
+						aspectRatio: `${display.width} / ${display.height}`,
 					}}
 				/>
 			</div>

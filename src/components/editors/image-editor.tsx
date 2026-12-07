@@ -1,10 +1,9 @@
 import { ImageIcon, QrCode, Shapes, Upload, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Field, SliderField } from '@/components/fields';
+import { Field, GroupField, SliderField } from '@/components/fields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { blobToDataURL, blobToImageDimensions } from '@/lib/util';
 import { cn } from '@/lib/utils';
@@ -89,6 +88,7 @@ export function ImageEditor({
 			<input
 				ref={fileRef}
 				type="file"
+				name="image"
 				accept="image/*"
 				hidden
 				onChange={(e) => {
@@ -211,26 +211,28 @@ export function ImagePlacementControls({
 				unit="px"
 				onChange={(gap) => onChange({ gap })}
 			/>
-			<div className="grid gap-2">
-				<Label>Image side</Label>
-				<ToggleGroup
-					type="single"
-					variant="outline"
-					size="sm"
-					value={options.imageSide}
-					onValueChange={(v) =>
-						v && onChange({ imageSide: v as LayoutOptions['imageSide'] })
-					}
-					className="w-full"
-				>
-					<ToggleGroupItem value="left" className="flex-1">
-						Left
-					</ToggleGroupItem>
-					<ToggleGroupItem value="right" className="flex-1">
-						Right
-					</ToggleGroupItem>
-				</ToggleGroup>
-			</div>
+			<GroupField label="Image side">
+				{(labelId) => (
+					<ToggleGroup
+						aria-labelledby={labelId}
+						type="single"
+						variant="outline"
+						size="sm"
+						value={options.imageSide}
+						onValueChange={(v) =>
+							v && onChange({ imageSide: v as LayoutOptions['imageSide'] })
+						}
+						className="w-full"
+					>
+						<ToggleGroupItem value="left" className="flex-1">
+							Left
+						</ToggleGroupItem>
+						<ToggleGroupItem value="right" className="flex-1">
+							Right
+						</ToggleGroupItem>
+					</ToggleGroup>
+				)}
+			</GroupField>
 		</div>
 	);
 }

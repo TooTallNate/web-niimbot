@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Bit } from '@/lib/printer';
-import { PrinterClient } from '@/lib/printer';
+import { type PaperInfo, PRINTER_MODELS, PrinterClient, type RollInfo } from '@/lib/printer';
 
 export const bluetoothSupported =
 	typeof navigator !== 'undefined' && 'bluetooth' in navigator;
@@ -8,8 +8,23 @@ export const bluetoothSupported =
 export type PrintStatus =
 	| { state: 'idle' }
 	| { state: 'connecting' }
-	| { state: 'printing'; line: number; total: number; page: number; copies: number }
-	| { state: 'finishing'; page: number; copies: number };
+	| {
+			state: 'printing';
+			/** 0 to 1, across every page */
+			progress: number;
+			/** The canvas column being sent, for highlighting in the preview */
+			column: number;
+			/** The page being sent, and how many will be (pages × copies) */
+			step: number;
+			steps: number;
+	  }
+	| { state: 'finishing'; printed: number; total: number };
+
+/** A page to print, and where it starts on the label's canvas */
+export interface PrintJobPage {
+	lines: Bit[][];
+	start: number;
+}
 
 interface PrinterStore {
 	client: PrinterClient | null;
@@ -37,14 +52,37 @@ function connectedClient() {
 	return c?.device?.gatt?.connected ? c : null;
 }
 
+export interface PrinterModelInfo {
+	id: number;
+	name: string;
+	dpi: number;
+	supported: boolean;
+}
+
+function modelInfo(client: PrinterClient | null): PrinterModelInfo | null {
+	const id = client?.modelId;
+	if (id === undefined) return null;
+	const known = PRINTER_MODELS[id];
+	return known ? { id, ...known } : { id, name: `Unknown model ${id}`, dpi: 0, supported: false };
+}
+
 export function usePrinter() {
 	const [deviceName, setDeviceName] = useState<string | null>(
 		() => connectedClient()?.device?.name ?? null
 	);
+	const [model, setModel] = useState(() => modelInfo(connectedClient()));
+	const [roll, setRoll] = useState<RollInfo | null>(() => connectedClient()?.roll ?? null);
+	const [paper, setPaper] = useState<PaperInfo | null>(() => connectedClient()?.paper ?? null);
 	const [status, setStatus] = useState<PrintStatus>({ state: 'idle' });
 
 	useEffect(() => {
-		const update = () => setDeviceName(connectedClient()?.device?.name ?? null);
+		const update = () => {
+			const client = connectedClient();
+			setDeviceName(client?.device?.name ?? null);
+			setModel(modelInfo(client));
+			setRoll(client?.roll ?? null);
+			setPaper(client?.paper ?? null);
+		};
 		store.listeners.add(update);
 		update();
 		return () => {
@@ -63,6 +101,10 @@ export function usePrinter() {
 		setStatus({ state: 'connecting' });
 		try {
 			const client = await PrinterClient.connect(namePrefix);
+			// Find out what's loaded, to pick the label type and size
+			await client.detectModel();
+			await client.readRoll();
+			await client.readPaperInfo();
 			client.startHeartbeat();
 			client.device?.addEventListener('gattserverdisconnected', () => {
 				if (store.client === client) setClient(null);
@@ -76,34 +118,38 @@ export function usePrinter() {
 
 	const print = useCallback(
 		async (
-			lines: Bit[][],
-			opts: { namePrefix: string; density: number; copies: number }
+			pages: PrintJobPage[],
+			opts: { density: number; copies: number; labelType?: number }
 		) => {
-			const client = await connect(opts.namePrefix);
-			const total = lines.length;
-			setStatus({ state: 'printing', line: 0, total, page: 0, copies: opts.copies });
+			const client = connectedClient();
+			if (!client) throw new Error('Connect to the printer first');
+			setStatus({ state: 'printing', progress: 0, column: 0, step: 0, steps: 1 });
 			try {
-				for await (const event of client.printImage(lines, opts.density, opts.copies)) {
+				const job = client.printImage(
+					pages.map((p) => p.lines),
+					{ density: opts.density, quantity: opts.copies, labelType: opts.labelType }
+				);
+				for await (const event of job) {
 					if (event.type === 'WRITE_LINE') {
+						const page = pages[event.page];
 						setStatus({
 							state: 'printing',
-							line: event.line + 1,
-							total,
-							page: 0,
-							copies: opts.copies,
+							progress: (event.step + (event.line + 1) / page.lines.length) / event.steps,
+							column: page.start + event.line,
+							step: event.step,
+							steps: event.steps,
 						});
-					} else if (event.type === 'END_PAGE') {
-						setStatus({ state: 'finishing', page: 0, copies: opts.copies });
 					} else if (event.type === 'PAGE_STATUS') {
-						setStatus({ state: 'finishing', page: event.page, copies: opts.copies });
+						setStatus({ state: 'finishing', printed: event.page, total: event.total });
 					}
 				}
 			} finally {
 				setStatus({ state: 'idle' });
+				setRoll(client.roll ?? null);
 			}
 		},
-		[connect]
+		[]
 	);
 
-	return { deviceName, status, connect, disconnect, print };
+	return { deviceName, model, roll, paper, status, connect, disconnect, print };
 }

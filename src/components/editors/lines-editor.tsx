@@ -41,6 +41,7 @@ export function LinesEditor({
 						<Input
 							value={l.text}
 							placeholder={`Line ${i + 1}`}
+							name={`line-${i + 1}-text`}
 							aria-label={`Line ${i + 1} text`}
 							onChange={(e) => update(l.id, { text: e.target.value })}
 							className="bg-background"
@@ -114,7 +115,8 @@ export function LinesEditor({
 								min={4}
 								max={200}
 								value={l.size}
-								aria-label="Font size"
+								name={`line-${i + 1}-size`}
+								aria-label={`Line ${i + 1} font size`}
 								className="h-8 bg-background pr-7"
 								onChange={(e) =>
 									update(l.id, {

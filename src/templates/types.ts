@@ -50,6 +50,12 @@ export interface LabelShape {
 	count: number;
 	/** Diameter in pixels. May be larger than the printable height. */
 	diameter: number;
+	/**
+	 * Distance between circle centers, in pixels. Defaults to spacing them
+	 * evenly across the width; set it when the printed width is shorter than
+	 * the physical label.
+	 */
+	pitch?: number;
 }
 
 export interface LabelSize {

@@ -4,9 +4,8 @@ import {
 	AlignRight,
 	Sparkles,
 } from 'lucide-react';
-import { Field, SliderField, SwitchField } from '@/components/fields';
+import { Field, GroupField, SliderField, SwitchField } from '@/components/fields';
 import { FontPicker } from '@/components/font-picker';
-import { Label } from '@/components/ui/label';
 import {
 	Select,
 	SelectContent,
@@ -52,60 +51,64 @@ export function TextLayoutControls({
 	return (
 		<div className="grid gap-5">
 			<div className="grid gap-4 sm:grid-cols-2">
-				<div className="grid gap-2">
-					<Label>Text alignment</Label>
-					<ToggleGroup
-						type="single"
-						variant="outline"
-						size="sm"
-						value={value.align}
-						onValueChange={(v) => v && onChange({ align: v as TextAlign })}
-						className="w-full"
-					>
-						<ToggleGroupItem
-							value="auto"
-							className="flex-1"
-							title={
-								hasImage
-									? 'Automatic: left-aligned next to an image'
-									: 'Automatic: centered'
-							}
+				<GroupField label="Text alignment">
+					{(labelId) => (
+						<ToggleGroup
+							aria-labelledby={labelId}
+							type="single"
+							variant="outline"
+							size="sm"
+							value={value.align}
+							onValueChange={(v) => v && onChange({ align: v as TextAlign })}
+							className="w-full"
 						>
-							<Sparkles />
-							Auto
-						</ToggleGroupItem>
-						<ToggleGroupItem value="left" className="flex-1" aria-label="Left">
-							<AlignLeft />
-						</ToggleGroupItem>
-						<ToggleGroupItem value="center" className="flex-1" aria-label="Center">
-							<AlignCenter />
-						</ToggleGroupItem>
-						<ToggleGroupItem value="right" className="flex-1" aria-label="Right">
-							<AlignRight />
-						</ToggleGroupItem>
-					</ToggleGroup>
-				</div>
-				<div className="grid gap-2">
-					<Label>Content position</Label>
-					<ToggleGroup
-						type="single"
-						variant="outline"
-						size="sm"
-						value={value.position}
-						onValueChange={(v) => v && onChange({ position: v as Position })}
-						className="w-full"
-					>
-						<ToggleGroupItem value="left" className="flex-1">
-							Left
-						</ToggleGroupItem>
-						<ToggleGroupItem value="center" className="flex-1">
-							Center
-						</ToggleGroupItem>
-						<ToggleGroupItem value="right" className="flex-1">
-							Right
-						</ToggleGroupItem>
-					</ToggleGroup>
-				</div>
+							<ToggleGroupItem
+								value="auto"
+								className="flex-1"
+								title={
+									hasImage
+										? 'Automatic: left-aligned next to an image'
+										: 'Automatic: centered'
+								}
+							>
+								<Sparkles />
+								Auto
+							</ToggleGroupItem>
+							<ToggleGroupItem value="left" className="flex-1" aria-label="Left">
+								<AlignLeft />
+							</ToggleGroupItem>
+							<ToggleGroupItem value="center" className="flex-1" aria-label="Center">
+								<AlignCenter />
+							</ToggleGroupItem>
+							<ToggleGroupItem value="right" className="flex-1" aria-label="Right">
+								<AlignRight />
+							</ToggleGroupItem>
+						</ToggleGroup>
+					)}
+				</GroupField>
+				<GroupField label="Content position">
+					{(labelId) => (
+						<ToggleGroup
+							aria-labelledby={labelId}
+							type="single"
+							variant="outline"
+							size="sm"
+							value={value.position}
+							onValueChange={(v) => v && onChange({ position: v as Position })}
+							className="w-full"
+						>
+							<ToggleGroupItem value="left" className="flex-1">
+								Left
+							</ToggleGroupItem>
+							<ToggleGroupItem value="center" className="flex-1">
+								Center
+							</ToggleGroupItem>
+							<ToggleGroupItem value="right" className="flex-1">
+								Right
+							</ToggleGroupItem>
+						</ToggleGroup>
+					)}
+				</GroupField>
 				<Field label="Text sizing">
 					{(id) => (
 						<Select

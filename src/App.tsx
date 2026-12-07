@@ -6,18 +6,26 @@ import {
 	useCallback,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 } from 'react';
 import { toast } from 'sonner';
 import { AppSidebar } from '@/components/app-sidebar';
 import { DEFAULT_CODE } from '@/components/default-code';
 import { ErrorBoundary } from '@/components/error-boundary';
+import { ErrorDialog, type ErrorDialogState } from '@/components/error-dialog';
 import { uploadFontFiles } from '@/components/font-picker';
-import { DEFAULT_LABEL_SIZE, normalizeLabelSize } from '@/components/label-size';
+import {
+	DEFAULT_LABEL_SIZE,
+	findLabelSize,
+	labelSizeKey,
+	normalizeLabelSize,
+} from '@/components/label-size';
 import { LabelPreview, type PreviewMode } from '@/components/label-preview';
 import { ModeToggle } from '@/components/mode-toggle';
 import {
 	DEFAULT_PRINT_SETTINGS,
+	MAX_DENSITY,
 	normalizePrintSettings,
 	type PrintSettings,
 } from '@/components/print-settings';
@@ -31,6 +39,7 @@ import { buildDesignElement, type LabelSource, useLabelRender } from '@/hooks/us
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
 	boolean,
+	numberRecord,
 	oneOf,
 	recordOfObjects,
 	string,
@@ -38,7 +47,12 @@ import {
 } from '@/hooks/use-persistent-state';
 import { usePrinter } from '@/hooks/use-printer';
 import { DEFAULT_FONT, loadCatalog, loadCustomFonts, loadLocalFontsIfPermitted } from '@/lib/fonts';
-import { ditheredImageData, getDitherFn, imageToPrintLines } from '@/lib/print';
+import {
+	ditheredImageData,
+	getDitherFn,
+	imageToPrintLines,
+	shiftPrintLines,
+} from '@/lib/print';
 import { elementToJSX } from '@/lib/render';
 import { getPreset } from '@/templates';
 import { normalizeSpec } from '@/templates/layout';
@@ -72,6 +86,17 @@ export default function App() {
 	);
 	const [previewMode, setPreviewMode] = useState<PreviewMode>('print');
 	const printer = usePrinter();
+	useEffect(() => {
+		const model = printer.model;
+		if (model && !model.supported) {
+			toast.warning(`${model.name} isn't supported yet`, {
+				description:
+					model.dpi === 300
+						? 'This printer uses a newer protocol and a 300 dpi print head, so printing will probably fail or come out the wrong size.'
+						: 'Printing may not work with this model.',
+			});
+		}
+	}, [printer.model?.id]);
 	const isMobile = useIsMobile();
 
 	useEffect(() => {
@@ -100,6 +125,13 @@ export default function App() {
 	}, []);
 
 	const [separateCells, setSeparateCells] = usePersistentState('separate-cells', false, boolean);
+	const [feedOffsets, setFeedOffsets] = usePersistentState<Record<string, number>>(
+		'feed-offsets',
+		{},
+		numberRecord
+	);
+	const labelKey = labelSizeKey(labelSize);
+	const feedOffset = feedOffsets[labelKey] ?? 0;
 	const [activeCell, setActiveCell] = useState(0);
 
 	const preset = getPreset(presetId);
@@ -141,6 +173,10 @@ export default function App() {
 		[printSettings.dither, printSettings.threshold]
 	);
 
+	const [errorDialog, setErrorDialog] = useState<ErrorDialogState | null>(null);
+	// "Try again" runs the latest version of an action, with current settings
+	const actionsRef = useRef({ print: () => {}, connect: () => {} });
+
 	const print = useCallback(async () => {
 		const canvas = render.canvas;
 		// Never print a preview that doesn't match the current design
@@ -158,21 +194,52 @@ export default function App() {
 		const image = ditheredImageData(canvas, dither);
 		if (!image) return;
 		try {
-			await printer.print(imageToPrintLines(image), {
-				namePrefix: printSettings.namePrefix,
-				density: printSettings.density,
+			const lines = shiftPrintLines(imageToPrintLines(image), feedOffset);
+			await printer.print([{ lines, start: 0 }], {
+				density: Math.min(printSettings.density, MAX_DENSITY),
 				copies: printSettings.copies,
+				labelType: printSettings.labelType === 'auto' ? undefined : printSettings.labelType,
 			});
 			toast.success(printSettings.copies > 1 ? `Printed ${printSettings.copies} labels` : 'Label printed');
+		} catch (err) {
+			console.error(err);
+			setErrorDialog({
+				title: "The label didn't print",
+				error: err,
+				retry: () => actionsRef.current.print(),
+			});
+		}
+	}, [render.canvas, render.error, labelSize, feedOffset, dither, printer, printSettings]);
+
+	const connect = useCallback(async () => {
+		try {
+			const client = await printer.connect(printSettings.namePrefix);
+			// Switch to the size of the loaded labels, if the printer says
+			const paper = client.paper;
+			const match = paper && findLabelSize(paper.lengthMm, paper.widthMm);
+			if (match && labelSizeKey(labelSize) !== match.id) {
+				const previous = labelSize;
+				setLabelSize(match.size);
+				toast.success(`Detected ${match.name} labels`, {
+					description: 'The label size was changed to match.',
+					action: { label: 'Undo', onClick: () => setLabelSize(previous) },
+				});
+			}
 		} catch (err) {
 			// The user closed the Bluetooth device chooser
 			if (err instanceof DOMException && err.name === 'NotFoundError') return;
 			console.error(err);
-			toast.error('Printing failed', {
-				description: err instanceof Error ? err.message : String(err),
+			setErrorDialog({
+				title: "Couldn't connect to the printer",
+				error: err,
+				retry: () => actionsRef.current.connect(),
 			});
 		}
-	}, [render.canvas, render.error, labelSize, dither, printer, printSettings]);
+	}, [printer, printSettings.namePrefix, labelSize, setLabelSize]);
+
+	useEffect(() => {
+		actionsRef.current = { print, connect };
+	}, [print, connect]);
 
 	const editAsCode = useCallback(async () => {
 		try {
@@ -199,7 +266,9 @@ export default function App() {
 		}
 	}, [preset.templateId, states, labelSize, code, codeFont, setCode, setCodeFont, setMode]);
 
-	const highlightColumn = printer.status.state === 'printing' ? printer.status.line : undefined;
+	// Rows are sent with the position adjustment applied
+	const highlightColumn =
+		printer.status.state === 'printing' ? printer.status.column - feedOffset : undefined;
 
 	const preview = (
 		<ErrorBoundary title="The preview crashed">
@@ -240,10 +309,16 @@ export default function App() {
 				onLabelSizeChange={setLabelSize}
 				separateCells={separateCells}
 				onSeparateCellsChange={setSeparateCells}
+				feedOffset={feedOffset}
+				onFeedOffsetChange={(offset) => setFeedOffsets((o) => ({ ...o, [labelKey]: offset }))}
 				printStatus={printer.status}
 				onPrint={print}
 				canPrint={render.version > 0 && !render.error}
 				deviceName={printer.deviceName}
+				printerModel={printer.model}
+				roll={printer.roll}
+				paper={printer.paper}
+				onConnect={connect}
 				onDisconnect={printer.disconnect}
 			/>
 			<SidebarInset className="min-w-0">
@@ -317,6 +392,7 @@ export default function App() {
 					</div>
 				</Tabs>
 			</SidebarInset>
+			<ErrorDialog state={errorDialog} onClose={() => setErrorDialog(null)} />
 		</SidebarProvider>
 	);
 }

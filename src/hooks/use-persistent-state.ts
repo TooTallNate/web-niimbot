@@ -73,3 +73,16 @@ export function recordOfObjects<T extends object>(
 		Object.entries(saved).filter(([, v]) => isObject(v))
 	) as Record<string, T>;
 }
+
+/** A record of finite numbers, dropping anything else */
+export function numberRecord(
+	saved: unknown,
+	fallback: Record<string, number>
+): Record<string, number> {
+	if (!isObject(saved)) return fallback;
+	return Object.fromEntries(
+		Object.entries(saved).filter(
+			([, v]) => typeof v === 'number' && Number.isFinite(v)
+		)
+	) as Record<string, number>;
+}

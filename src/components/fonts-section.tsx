@@ -67,6 +67,8 @@ export function FontsSection() {
 			<input
 				ref={fileRef}
 				type="file"
+				name="font-files"
+				aria-label="Upload font files"
 				accept={FONT_FILE_ACCEPT}
 				multiple
 				hidden

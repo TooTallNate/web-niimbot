@@ -102,8 +102,11 @@ export default function CodeEditor({
 			</CardHeader>
 			<CardContent className="grid gap-3">
 				<div className="flex items-center gap-3">
-					<Label className="shrink-0 text-sm">Default font</Label>
+					<Label htmlFor="code-default-font" className="shrink-0 text-sm">
+						Default font
+					</Label>
 					<FontPicker
+						id="code-default-font"
 						value={defaultFont}
 						size="sm"
 						className="max-w-64"
@@ -198,6 +201,11 @@ export {};`,
 					}}
 					onMount={(editor) => {
 						editorRef.current = editor;
+						// Monaco's hidden textarea has no name, which browsers flag
+						editor
+							.getDomNode()
+							?.querySelector('textarea')
+							?.setAttribute('name', 'label-code');
 						editor.getContainerDomNode().addEventListener(
 							'paste',
 							(event) => {
