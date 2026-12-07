@@ -64,6 +64,30 @@ type Mode = 'design' | 'code';
 
 const FONT_FILE_RE = /\.(ttf|otf|woff|ttc)$/i;
 
+interface CodeOrigin {
+	/** Hash of the design the code was generated from */
+	hash: string;
+	/** Whether the code was edited by hand since */
+	edited: boolean;
+}
+
+function normalizeCodeOrigin(saved: unknown): CodeOrigin | null {
+	const o = saved as Partial<CodeOrigin> | null;
+	return o && typeof o.hash === 'string' && typeof o.edited === 'boolean'
+		? { hash: o.hash, edited: o.edited }
+		: null;
+}
+
+/** FNV-1a, to cheaply tell whether a design changed */
+function hashString(str: string) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < str.length; i++) {
+		h ^= str.charCodeAt(i);
+		h = Math.imul(h, 0x01000193);
+	}
+	return (h >>> 0).toString(36);
+}
+
 export default function App() {
 	const [mode, setMode] = usePersistentState<Mode>('mode', 'design', oneOf('design', 'code'));
 	const [presetId, setPresetId] = usePersistentState('preset', 'return-address', string);
@@ -241,30 +265,72 @@ export default function App() {
 		actionsRef.current = { print, connect };
 	}, [print, connect]);
 
-	const editAsCode = useCallback(async () => {
+	// Which design the code was generated from, and whether it was edited
+	// since. Unedited code always follows the current design.
+	const [codeOrigin, setCodeOrigin] = usePersistentState<CodeOrigin | null>(
+		'code-origin',
+		null,
+		normalizeCodeOrigin
+	);
+	const designHash = useMemo(
+		() => hashString(JSON.stringify([preset.templateId, states, labelSize])),
+		[preset.templateId, states, labelSize]
+	);
+	// Code saved before origins were tracked counts as edited, unless it's the
+	// example, so it's never replaced without asking
+	const codeEdited = codeOrigin ? codeOrigin.edited : code !== DEFAULT_CODE;
+	const codeIsStale = codeOrigin?.hash !== designHash;
+
+	const loadDesignAsCode = useCallback(async () => {
 		try {
 			const { element, defaultFont } = await buildDesignElement(preset.templateId, states, labelSize);
-			const prev = { code, codeFont };
 			setCode(`${elementToJSX(element)}\n`);
 			setCodeFont(defaultFont);
-			setMode('code');
+			setCodeOrigin({ hash: designHash, edited: false });
+			return true;
+		} catch (err) {
+			toast.error('Could not convert the design to code', {
+				description: err instanceof Error ? err.message : String(err),
+			});
+			return false;
+		}
+	}, [preset.templateId, states, labelSize, designHash, setCode, setCodeFont, setCodeOrigin]);
+
+	const changeMode = useCallback(
+		(next: Mode) => {
+			// Show the current design, unless the code was edited by hand
+			if (next === 'code' && codeIsStale && !codeEdited) loadDesignAsCode();
+			setMode(next);
+		},
+		[codeIsStale, codeEdited, loadDesignAsCode, setMode]
+	);
+
+	const editAsCode = useCallback(async () => {
+		const prev = { code, codeFont, codeOrigin };
+		if (!(await loadDesignAsCode())) return;
+		setMode('code');
+		if (codeEdited && codeIsStale) {
 			toast.success('Design converted to code', {
-				description: 'Your previous code was replaced.',
+				description: 'Your edited code was replaced.',
 				action: {
 					label: 'Undo',
 					onClick: () => {
 						setCode(prev.code);
 						setCodeFont(prev.codeFont);
-						setMode('design');
+						setCodeOrigin(prev.codeOrigin);
 					},
 				},
 			});
-		} catch (err) {
-			toast.error('Could not convert design', {
-				description: err instanceof Error ? err.message : String(err),
-			});
 		}
-	}, [preset.templateId, states, labelSize, code, codeFont, setCode, setCodeFont, setMode]);
+	}, [code, codeFont, codeOrigin, codeEdited, codeIsStale, loadDesignAsCode, setMode, setCode, setCodeFont, setCodeOrigin]);
+
+	const onCodeChange = useCallback(
+		(next: string) => {
+			setCode(next);
+			setCodeOrigin((o) => (o?.edited ? o : { hash: o?.hash ?? '', edited: true }));
+		},
+		[setCode, setCodeOrigin]
+	);
 
 	// Rows are sent with the position adjustment applied
 	const highlightColumn =
@@ -322,7 +388,7 @@ export default function App() {
 				onDisconnect={printer.disconnect}
 			/>
 			<SidebarInset className="min-w-0">
-				<Tabs value={mode} onValueChange={(v) => setMode(v as Mode)} className="gap-0">
+				<Tabs value={mode} onValueChange={(v) => changeMode(v as Mode)} className="gap-0">
 					<header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
 						<SidebarTrigger className="-ml-1" />
 						<Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
@@ -379,7 +445,9 @@ export default function App() {
 								>
 									<CodeEditor
 										code={code}
-										onChange={setCode}
+										onChange={onCodeChange}
+										staleDesign={codeEdited && codeIsStale}
+										onLoadDesign={editAsCode}
 										defaultFont={codeFont}
 										onDefaultFontChange={setCodeFont}
 										error={render.error}

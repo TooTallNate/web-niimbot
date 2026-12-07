@@ -1,6 +1,6 @@
 import Editor from '@monaco-editor/react';
 import csstypeDecl from 'csstype/index.d.ts?raw';
-import { TriangleAlert } from 'lucide-react';
+import { Info, LayoutTemplate, TriangleAlert } from 'lucide-react';
 import type * as Monaco from 'monaco-editor';
 import { useCallback, useRef } from 'react';
 import reactGlobalDecl from '@/assets/global.d.ts?raw';
@@ -9,6 +9,7 @@ import jsxRuntimeDecl from '@/assets/jsx-runtime.d.ts?raw';
 import { FontPicker } from '@/components/font-picker';
 import { useTheme } from '@/components/theme-provider';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardAction } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -33,7 +34,13 @@ export default function CodeEditor({
 	error,
 	missingFonts,
 	labelHeight,
+	staleDesign,
+	onLoadDesign,
 }: {
+	/** The code was edited by hand, and the design has changed since */
+	staleDesign: boolean;
+	/** Replaces the code with the current design */
+	onLoadDesign: () => void;
 	code: string;
 	onChange: (code: string) => void;
 	defaultFont: string;
@@ -113,6 +120,27 @@ export default function CodeEditor({
 						onChange={(f) => f && onDefaultFontChange(f)}
 					/>
 				</div>
+				{staleDesign ? (
+					<Alert>
+						<Info />
+						<AlertTitle>This isn't your current design</AlertTitle>
+						<AlertDescription className="grid gap-2">
+							<p>
+								You've edited this code, and the design in Templates has changed
+								since. Your edits are kept until you replace them.
+							</p>
+							<Button
+								size="sm"
+								variant="outline"
+								className="justify-self-start"
+								onClick={onLoadDesign}
+							>
+								<LayoutTemplate />
+								Load current design
+							</Button>
+						</AlertDescription>
+					</Alert>
+				) : null}
 				{error ? (
 					<Alert variant="destructive">
 						<TriangleAlert />
